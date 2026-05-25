@@ -1,0 +1,70 @@
+name: Torrent Downloader
+
+on:
+  workflow_dispatch:
+    inputs:
+      torrent_url:
+        description: 'Magnet link or direct .torrent URL'
+        required: true
+        type: string
+      part_size_mb:
+        description: 'Part size in MB (default 90)'
+        required: false
+        default: '90'
+        type: string
+
+jobs:
+  download_torrent:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v3
+
+    - name: Install aria2 and tools
+      run: |
+        sudo apt update
+        sudo apt install -y aria2 zip
+
+    - name: Create timestamped folder
+      id: folder
+      run: |
+        folder_name="downloads/$(date +'%Y-%m-%d_%H-%M-%S')"
+        mkdir -p "$folder_name"
+        echo "folder_name=$folder_name" >> $GITHUB_OUTPUT
+
+    - name: Download via aria2
+      run: |
+        aria2c -x 16 -s 16 -d "${{ steps.folder.outputs.folder_name }}" "${{ github.event.inputs.torrent_url }}"
+
+    - name: Find downloaded file
+      id: findfile
+      run: |
+        file=$(find "${{ steps.folder.outputs.folder_name }}" -type f | head -n 1)
+        echo "file=$file" >> $GITHUB_OUTPUT
+
+    - name: Split into parts
+      run: |
+        cd "${{ steps.folder.outputs.folder_name }}"
+        size="${{ github.event.inputs.part_size_mb }}"
+        if [ -z "$size" ]; then size=90; fi
+        split -b "${size}M" "${{ steps.findfile.outputs.file }}" part_
+
+    - name: Zip each part
+      run: |
+        cd "${{ steps.folder.outputs.folder_name }}"
+        for f in part_*; do
+          zip "${f}.zip" "$f"
+        done
+
+    - name: Remove original file
+      run: |
+        rm "${{ steps.findfile.outputs.file }}"
+
+    - name: Commit parts to repo
+      run: |
+        git config user.name "github-actions"
+        git config user.email "actions@github.com"
+        git add downloads/
+        git commit -m "New torrent download at $(date)"
+        git push
